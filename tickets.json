@@ -1,0 +1,100 @@
+[
+  {
+    "ticket_id": "TKT_101",
+    "subject": "Where is my keyboard shipment",
+    "body": "Hi team, I ordered a mechanical keyboard under order ORD_5001 and have not seen an update today. Could you check the carrier and expected delivery date?",
+    "customer_email": "maya.kapoor@example.com",
+    "order_id": "ORD_5001"
+  },
+  {
+    "ticket_id": "TKT_102",
+    "subject": "Monitor delivery update needed",
+    "body": "Hello, I forgot my order number, but I bought a 4K monitor recently using this email address. Can you tell me if it is out for delivery today?",
+    "customer_email": "liam.chen@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "TKT_103",
+    "subject": "Tracking link shows pending for webcam",
+    "body": "I placed order ORD_5008 yesterday and my tracking page still says pending. Has my package been handed off to the courier yet?",
+    "customer_email": "omar.farooq@example.com",
+    "order_id": "ORD_5008"
+  },
+  {
+    "ticket_id": "TKT_104",
+    "subject": "Requesting a refund for USB C docking station",
+    "body": "I received order ORD_5002 last month, and the docking station does not fit my desk setup. Can you verify if it qualifies for a return and refund?",
+    "customer_email": "maya.kapoor@example.com",
+    "order_id": "ORD_5002"
+  },
+  {
+    "ticket_id": "TKT_105",
+    "subject": "Return request for office chair",
+    "body": "Hi, I want to return the ergonomic chair from order ORD_5004 for a full refund because I am switching workspaces.",
+    "customer_email": "liam.chen@example.com",
+    "order_id": "ORD_5004"
+  },
+  {
+    "ticket_id": "TKT_106",
+    "subject": "Refund inquiry for clearance headphones",
+    "body": "I opened order ORD_5005 and realized the fit is not right for me. Please check whether I can return these headphones for a refund.",
+    "customer_email": "sara.bennett@example.com",
+    "order_id": "ORD_5005"
+  },
+  {
+    "ticket_id": "TKT_107",
+    "subject": "Need refund right away for standing desk converter",
+    "body": "I changed my mind about order ORD_5006 and want an immediate refund processed today before it even arrives.",
+    "customer_email": "dev.nair@example.com",
+    "order_id": "ORD_5006"
+  },
+  {
+    "ticket_id": "TKT_108",
+    "subject": "Duplicate billing charge on my card statement",
+    "body": "My bank statement still shows two charges for order ORD_5007 even though I already requested a refund earlier. Please look into this billing error and have a specialist review my ledger.",
+    "customer_email": "elena.rossi@example.com",
+    "order_id": "ORD_5007"
+  },
+  {
+    "ticket_id": "TKT_109",
+    "subject": "Checkout page returns server error 500",
+    "body": "Every time I click Pay Now on the web checkout form, the page freezes and throws an HTTP 500 internal error in Chrome.",
+    "customer_email": "anita.desai@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "TKT_110",
+    "subject": "Mobile application crashes after sign in",
+    "body": "After updating to version 4.2 on iOS, the app crashes immediately on the dashboard screen right after Face ID login.",
+    "customer_email": "omar.farooq@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "TKT_111",
+    "subject": "Account notification webhook timeout bug",
+    "body": "Our team noticed account order webhook callbacks timing out with 504 errors whenever we update shipping preferences on my account.",
+    "customer_email": "noah.kim@example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "TKT_112",
+    "subject": "Bulk hardware procurement partnership",
+    "body": "We are outfitting a new 60 seat engineering office next quarter and would like information on corporate volume discounts and onboarding.",
+    "customer_email": "procurement@northstarlabs.example.com",
+    "order_id": null
+  },
+  {
+    "ticket_id": "TKT_113",
+    "subject": "Status and refund check for missing order ORD_9999",
+    "body": "I have a confirmation note mentioning ORD_9999, and I need both its tracking status and refund eligibility checked right away.",
+    "customer_email": "maya.kapoor@example.com",
+    "order_id": "ORD_9999"
+  },
+  {
+    "ticket_id": "TKT_114",
+    "subject": "Conflicting chargeback, app crash, and lamp return",
+    "body": "Your app crashed while I edited my shipping street, my bank already opened a chargeback dispute, and I might have received ORD_5009 or maybe it is lost. Refund me or cancel it before my lawyer contacts you.",
+    "customer_email": "noah.kim@example.com",
+    "order_id": "ORD_5009"
+  }
+]
