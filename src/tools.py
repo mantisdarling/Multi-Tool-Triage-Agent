@@ -1,10 +1,56 @@
 """Schema validated tool layer implementing deterministic dispatch and input sanitization."""
 
+import re
 from types import MappingProxyType
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Tuple
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from src.database import CUSTOMERS, ORDERS
+
+CATEGORY_KEYWORD_RULES: MappingProxyType[str, Tuple[str, ...]] = MappingProxyType(
+    {
+        "billing": (
+            "refund",
+            "return",
+            "charge",
+            "charged",
+            "billing",
+            "invoice",
+            "duplicate",
+            "chargeback",
+            "ledger",
+            "statement",
+        ),
+        "shipping": (
+            "shipping",
+            "shipment",
+            "delivery",
+            "delivered",
+            "tracking",
+            "carrier",
+            "courier",
+            "package",
+            "transit",
+            "arrived",
+        ),
+        "bug": (
+            "bug",
+            "crash",
+            "crashes",
+            "crashed",
+            "error",
+            "500",
+            "504",
+            "timeout",
+            "timing out",
+            "freezes",
+            "freeze",
+            "broken",
+            "webhook",
+            "http",
+        ),
+    }
+)
 
 
 class CustomerLookupInput(BaseModel):
@@ -34,6 +80,21 @@ class OrderLookupInput(BaseModel):
         sanitized = value.strip().upper()
         if not sanitized.replace("_", "").isalnum():
             raise ValueError("Malformed order identifier format")
+        return sanitized
+
+
+class TicketClassificationInput(BaseModel):
+    """Schema validation for ticket category classification text."""
+
+    text: str = Field(min_length=3, max_length=5000)
+
+    @field_validator("text")
+    @classmethod
+    def sanitize_text(cls, value: str):
+        """Strip surrounding whitespace and reject empty ticket text."""
+        sanitized = value.strip()
+        if not sanitized:
+            raise ValueError("Ticket text must not be empty")
         return sanitized
 
 
@@ -89,6 +150,46 @@ def lookup_order_status(order_id: str):
     }
 
 
+def classify_ticket_category(text: str):
+    """Classify ticket text into billing, shipping, bug, or other using keyword rules."""
+    try:
+        validated = TicketClassificationInput(text=text)
+    except ValidationError as error:
+        return {"status": "error", "message": f"Input validation failure: {error}"}
+
+    normalized_text = validated.text.lower()
+    score_breakdown: Dict[str, int] = {}
+    matched_keywords: Dict[str, list] = {}
+
+    for category, keywords in CATEGORY_KEYWORD_RULES.items():
+        hits = []
+        for keyword in keywords:
+            pattern = rf"\b{re.escape(keyword)}\b"
+            if re.search(pattern, normalized_text):
+                hits.append(keyword)
+        score_breakdown[category] = len(hits)
+        matched_keywords[category] = hits
+
+    best_category = "other"
+    best_score = 0
+    for category in ("billing", "shipping", "bug"):
+        score = score_breakdown[category]
+        if score > best_score:
+            best_score = score
+            best_category = category
+
+    total_hits = sum(score_breakdown.values())
+    confidence = round(best_score / total_hits, 2) if total_hits > 0 else 1.0
+
+    return {
+        "status": "success",
+        "category": best_category,
+        "confidence": confidence,
+        "matched_keywords": matched_keywords.get(best_category, []),
+        "score_breakdown": score_breakdown,
+    }
+
+
 CUSTOMER_TOOL_DECLARATION = types.FunctionDeclaration(
     name="lookup_customer",
     description="Retrieve customer profile, account tier, and associated order IDs from an email address",
@@ -119,11 +220,27 @@ ORDER_TOOL_DECLARATION = types.FunctionDeclaration(
     ),
 )
 
+CLASSIFY_TOOL_DECLARATION = types.FunctionDeclaration(
+    name="classify_ticket_category",
+    description="Classify support ticket subject and body text into billing, shipping, bug, or other",
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "text": types.Schema(
+                type=types.Type.STRING,
+                description="Combined subject and message body text from the support ticket",
+            ),
+        },
+        required=["text"],
+    ),
+)
+
 GEMINI_TOOLS = [
     types.Tool(
         function_declarations=[
             CUSTOMER_TOOL_DECLARATION,
             ORDER_TOOL_DECLARATION,
+            CLASSIFY_TOOL_DECLARATION,
         ]
     )
 ]
@@ -131,6 +248,7 @@ GEMINI_TOOLS = [
 _TOOL_REGISTRY_MAP: Dict[str, Callable[..., Dict[str, Any]]] = {
     "lookup_customer": lookup_customer,
     "lookup_order_status": lookup_order_status,
+    "classify_ticket_category": classify_ticket_category,
 }
 
 TOOL_REGISTRY: MappingProxyType[str, Callable[..., Dict[str, Any]]] = MappingProxyType(
