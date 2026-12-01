@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Any, Callable, Dict, Tuple
 from google.genai import types
 from pydantic import BaseModel, Field, ValidationError, field_validator
-from src.database import CUSTOMERS, ORDERS
+from src.database import CUSTOMERS, ORDERS, REFERENCE_DATE
 
 CATEGORY_KEYWORD_RULES: MappingProxyType[str, Tuple[str, ...]] = MappingProxyType(
     {
@@ -190,6 +190,69 @@ def classify_ticket_category(text: str):
     }
 
 
+def check_refund_eligibility(order_id: str):
+    """Evaluate order refund eligibility against delivery status, final sale flags, and return windows."""
+    try:
+        validated = OrderLookupInput(order_id=order_id)
+    except ValidationError as error:
+        return {"status": "error", "message": f"Input validation failure: {error}"}
+
+    record = ORDERS.get(validated.order_id)
+    if record is None:
+        return {
+            "status": "not_found",
+            "eligible": False,
+            "message": "No order record matches the provided identifier",
+        }
+
+    if record.refund_status == "refunded":
+        return {
+            "status": "ineligible",
+            "eligible": False,
+            "order_id": record.order_id,
+            "refund_status": record.refund_status,
+            "reason": "Order has already been refunded",
+        }
+
+    if record.is_final_sale:
+        return {
+            "status": "ineligible",
+            "eligible": False,
+            "order_id": record.order_id,
+            "reason": "Clearance and final sale items are not eligible for refund",
+        }
+
+    if record.status != "delivered" or record.delivery_date is None:
+        return {
+            "status": "ineligible_until_delivered",
+            "eligible": False,
+            "order_id": record.order_id,
+            "shipping_status": record.status,
+            "reason": f"Order is currently {record.status} and cannot be refunded before delivery",
+        }
+
+    days_since_delivery = (REFERENCE_DATE - record.delivery_date).days
+    if days_since_delivery > record.return_window_days:
+        return {
+            "status": "ineligible",
+            "eligible": False,
+            "order_id": record.order_id,
+            "days_since_delivery": days_since_delivery,
+            "return_window_days": record.return_window_days,
+            "reason": f"Return window of {record.return_window_days} days has expired ({days_since_delivery} days elapsed)",
+        }
+
+    return {
+        "status": "eligible",
+        "eligible": True,
+        "order_id": record.order_id,
+        "days_since_delivery": days_since_delivery,
+        "return_window_days": record.return_window_days,
+        "refundable_amount_usd": record.total_amount_usd,
+        "reason": f"Delivered {days_since_delivery} days ago, within the {record.return_window_days} day return window",
+    }
+
+
 CUSTOMER_TOOL_DECLARATION = types.FunctionDeclaration(
     name="lookup_customer",
     description="Retrieve customer profile, account tier, and associated order IDs from an email address",
@@ -235,12 +298,28 @@ CLASSIFY_TOOL_DECLARATION = types.FunctionDeclaration(
     ),
 )
 
+REFUND_TOOL_DECLARATION = types.FunctionDeclaration(
+    name="check_refund_eligibility",
+    description="Verify whether an order qualifies for a refund based on delivery status, return window, and final sale rules",
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "order_id": types.Schema(
+                type=types.Type.STRING,
+                description="Unique order identifier, for example ORD_5002",
+            ),
+        },
+        required=["order_id"],
+    ),
+)
+
 GEMINI_TOOLS = [
     types.Tool(
         function_declarations=[
             CUSTOMER_TOOL_DECLARATION,
             ORDER_TOOL_DECLARATION,
             CLASSIFY_TOOL_DECLARATION,
+            REFUND_TOOL_DECLARATION,
         ]
     )
 ]
@@ -249,6 +328,7 @@ _TOOL_REGISTRY_MAP: Dict[str, Callable[..., Dict[str, Any]]] = {
     "lookup_customer": lookup_customer,
     "lookup_order_status": lookup_order_status,
     "classify_ticket_category": classify_ticket_category,
+    "check_refund_eligibility": check_refund_eligibility,
 }
 
 TOOL_REGISTRY: MappingProxyType[str, Callable[..., Dict[str, Any]]] = MappingProxyType(
