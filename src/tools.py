@@ -1,5 +1,6 @@
 """Schema validated tool layer implementing deterministic dispatch and input sanitization."""
 
+import hashlib
 import re
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Tuple
@@ -95,6 +96,21 @@ class TicketClassificationInput(BaseModel):
         sanitized = value.strip()
         if not sanitized:
             raise ValueError("Ticket text must not be empty")
+        return sanitized
+
+
+class EscalationInput(BaseModel):
+    """Schema validation for human escalation reason payloads."""
+
+    reason: str = Field(min_length=5, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def sanitize_reason(cls, value: str):
+        """Strip surrounding whitespace and verify meaningful escalation context."""
+        sanitized = value.strip()
+        if len(sanitized) < 5:
+            raise ValueError("Escalation reason must contain at least five non whitespace characters")
         return sanitized
 
 
@@ -253,6 +269,37 @@ def check_refund_eligibility(order_id: str):
     }
 
 
+def escalate_to_human(reason: str):
+    """Route an uncertain, high risk, or policy exception ticket to a human specialist queue."""
+    try:
+        validated = EscalationInput(reason=reason)
+    except ValidationError as error:
+        return {"status": "error", "message": f"Input validation failure: {error}"}
+
+    normalized_reason = validated.reason.lower()
+    trust_keywords = ("chargeback", "legal", "lawyer", "fraud", "dispute", "duplicate")
+    eng_keywords = ("outage", "security", "crash", "500", "504", "webhook", "timeout")
+
+    if any(re.search(rf"\b{re.escape(term)}\b", normalized_reason) for term in trust_keywords):
+        assigned_queue = "trust_and_safety"
+        target_sla = "30 minutes"
+    elif any(re.search(rf"\b{re.escape(term)}\b", normalized_reason) for term in eng_keywords):
+        assigned_queue = "engineering_oncall"
+        target_sla = "60 minutes"
+    else:
+        assigned_queue = "senior_support"
+        target_sla = "120 minutes"
+
+    digest = hashlib.sha256(normalized_reason.encode("utf-8")).hexdigest()[:8].upper()
+    return {
+        "status": "escalated",
+        "escalation_id": f"ESC_{digest}",
+        "assigned_queue": assigned_queue,
+        "target_sla": target_sla,
+        "reason": validated.reason,
+    }
+
+
 CUSTOMER_TOOL_DECLARATION = types.FunctionDeclaration(
     name="lookup_customer",
     description="Retrieve customer profile, account tier, and associated order IDs from an email address",
@@ -313,6 +360,21 @@ REFUND_TOOL_DECLARATION = types.FunctionDeclaration(
     ),
 )
 
+ESCALATE_TOOL_DECLARATION = types.FunctionDeclaration(
+    name="escalate_to_human",
+    description="Escalate a ticket to a human specialist when confidence is low, instructions conflict, or risk requires manual review",
+    parameters=types.Schema(
+        type=types.Type.OBJECT,
+        properties={
+            "reason": types.Schema(
+                type=types.Type.STRING,
+                description="Clear summary explaining why human specialist intervention is required",
+            ),
+        },
+        required=["reason"],
+    ),
+)
+
 GEMINI_TOOLS = [
     types.Tool(
         function_declarations=[
@@ -320,6 +382,7 @@ GEMINI_TOOLS = [
             ORDER_TOOL_DECLARATION,
             CLASSIFY_TOOL_DECLARATION,
             REFUND_TOOL_DECLARATION,
+            ESCALATE_TOOL_DECLARATION,
         ]
     )
 ]
@@ -329,6 +392,7 @@ _TOOL_REGISTRY_MAP: Dict[str, Callable[..., Dict[str, Any]]] = {
     "lookup_order_status": lookup_order_status,
     "classify_ticket_category": classify_ticket_category,
     "check_refund_eligibility": check_refund_eligibility,
+    "escalate_to_human": escalate_to_human,
 }
 
 TOOL_REGISTRY: MappingProxyType[str, Callable[..., Dict[str, Any]]] = MappingProxyType(
