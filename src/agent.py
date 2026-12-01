@@ -1,0 +1,306 @@
+"""Bounded multi round triage execution engine with deterministic tool dispatch."""
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Any, Dict, List, Optional, Tuple
+from google import genai
+from google.genai import types
+from rich.console import Console
+from rich.panel import Panel
+from src.config import get_gemini_api_key, get_model_name
+from src.instructions import TRIAGE_SYSTEM_INSTRUCTION
+from src.tickets import SupportTicket, format_ticket_query
+from src.tools import GEMINI_TOOLS, TOOL_REGISTRY
+
+MAX_ITERATIONS = 5
+VALID_CATEGORIES = ("billing", "shipping", "bug", "other")
+
+logger = logging.getLogger(__name__)
+console = Console()
+
+
+@dataclass(frozen=True)
+class ToolTraceEntry:
+    """Immutable audit entry recording a single tool invocation and output."""
+
+    round_number: int
+    tool_name: str
+    arguments: MappingProxyType
+    result: MappingProxyType
+
+
+@dataclass(frozen=True)
+class TriageResult:
+    """Immutable triage summary capturing classification, tool trace, escalation, and reply."""
+
+    ticket_id: str
+    suggested_category: str
+    tools_called: Tuple[str, ...]
+    tool_trace: Tuple[ToolTraceEntry, ...]
+    draft_reply: str
+    escalated: bool
+    escalation_reason: Optional[str]
+    rounds_used: int
+    hit_safety_cap: bool
+    model_name: str
+
+
+def _category_from_trace(tool_trace: Tuple[ToolTraceEntry, ...]):
+    """Recover the last deterministic category produced by classify_ticket_category."""
+    for entry in reversed(tool_trace):
+        if entry.tool_name == "classify_ticket_category":
+            candidate = str(entry.result.get("category", "")).strip().lower()
+            if candidate in VALID_CATEGORIES:
+                return candidate
+    return "other"
+
+
+def parse_triage_response(response_text: str, tool_trace: Tuple[ToolTraceEntry, ...]):
+    """Parse structured category and draft reply fields from model output text."""
+    cleaned_text = response_text.strip()
+    category_match = re.search(
+        r"(?im)^Category\s*:\s*(billing|shipping|bug|other)\b",
+        cleaned_text,
+    )
+    if category_match:
+        suggested_category = category_match.group(1).lower()
+    else:
+        suggested_category = _category_from_trace(tool_trace)
+
+    reply_match = re.search(
+        r"(?is)Draft\s*Reply\s*:\s*(.+)$",
+        cleaned_text,
+    )
+    if reply_match:
+        draft_reply = reply_match.group(1).strip()
+    else:
+        draft_reply = cleaned_text
+
+    return suggested_category, draft_reply
+
+
+def _dispatch_tool(function_name: str, function_arguments: Dict[str, Any]):
+    """Execute a registered tool safely while isolating unexpected runtime failures."""
+    if function_name not in TOOL_REGISTRY:
+        return {
+            "status": "error",
+            "message": f"Unregistered tool invocation requested: {function_name}",
+        }
+
+    try:
+        tool_callable = TOOL_REGISTRY[function_name]
+        return tool_callable(**function_arguments)
+    except Exception as execution_error:
+        return {
+            "status": "error",
+            "message": f"Tool execution exception: {str(execution_error)}",
+        }
+
+
+def run_triage_agent(
+    ticket: SupportTicket,
+    client: Optional[genai.Client] = None,
+    max_iterations: int = MAX_ITERATIONS,
+    show_panels: bool = True,
+):
+    """Execute bounded multi round tool calling triage over a single support ticket."""
+    if max_iterations < 1:
+        raise ValueError("max_iterations must be at least 1")
+
+    if client is None:
+        api_key = get_gemini_api_key()
+        client = genai.Client(api_key=api_key)
+
+    model_name = get_model_name()
+    user_query = format_ticket_query(ticket)
+
+    if show_panels:
+        console.print(
+            Panel(
+                user_query,
+                title="User Query",
+                border_style="cyan",
+            )
+        )
+
+    contents: List[types.Content] = [
+        types.Content(
+            role="user",
+            parts=[types.Part.from_text(text=user_query)],
+        )
+    ]
+
+    generation_config = types.GenerateContentConfig(
+        system_instruction=TRIAGE_SYSTEM_INSTRUCTION,
+        tools=GEMINI_TOOLS,
+        temperature=0.0,
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+
+    iteration_counter = 0
+    tools_called: List[str] = []
+    tool_trace: List[ToolTraceEntry] = []
+    escalated = False
+    escalation_reason: Optional[str] = None
+
+    while iteration_counter < max_iterations:
+        iteration_counter += 1
+
+        response = client.models.generate_content(
+            model=model_name,
+            contents=contents,
+            config=generation_config,
+        )
+
+        candidate_content = response.candidates[0].content
+        contents.append(candidate_content)
+
+        function_calls = response.function_calls
+
+        if not function_calls:
+            final_text = response.text or ""
+            trace_tuple = tuple(tool_trace)
+            suggested_category, draft_reply = parse_triage_response(
+                final_text,
+                trace_tuple,
+            )
+
+            if show_panels:
+                panel_body = (
+                    f"Category: {suggested_category}\n"
+                    f"Tools Called: {', '.join(tools_called) if tools_called else 'none'}\n"
+                    f"Escalated: {escalated}\n\n"
+                    f"{draft_reply}"
+                )
+                console.print(
+                    Panel(
+                        panel_body,
+                        title="Final Grounded Response",
+                        border_style="green",
+                    )
+                )
+
+            return TriageResult(
+                ticket_id=ticket.ticket_id,
+                suggested_category=suggested_category,
+                tools_called=tuple(tools_called),
+                tool_trace=trace_tuple,
+                draft_reply=draft_reply,
+                escalated=escalated,
+                escalation_reason=escalation_reason,
+                rounds_used=iteration_counter,
+                hit_safety_cap=False,
+                model_name=model_name,
+            )
+
+        response_parts: List[types.Part] = []
+
+        for call in function_calls:
+            function_name = call.name
+            function_arguments = dict(call.args) if call.args else {}
+            call_payload = {
+                "round": iteration_counter,
+                "function": function_name,
+                "arguments": function_arguments,
+            }
+
+            logger.info(
+                "Ticket %s round %d tool call: %s",
+                ticket.ticket_id,
+                iteration_counter,
+                json.dumps(call_payload),
+            )
+
+            if show_panels:
+                console.print(
+                    Panel(
+                        json.dumps(call_payload, indent=2),
+                        title="Model Reasoning / Tool Call",
+                        border_style="yellow",
+                    )
+                )
+
+            tool_output = _dispatch_tool(function_name, function_arguments)
+            tools_called.append(function_name)
+            tool_trace.append(
+                ToolTraceEntry(
+                    round_number=iteration_counter,
+                    tool_name=function_name,
+                    arguments=MappingProxyType(dict(function_arguments)),
+                    result=MappingProxyType(dict(tool_output)),
+                )
+            )
+
+            if function_name == "escalate_to_human" and tool_output.get("status") == "escalated":
+                escalated = True
+                escalation_reason = str(tool_output.get("reason", ""))
+
+            logger.info(
+                "Ticket %s tool result (%s): %s",
+                ticket.ticket_id,
+                function_name,
+                json.dumps(tool_output),
+            )
+
+            if show_panels:
+                console.print(
+                    Panel(
+                        json.dumps(tool_output, indent=2),
+                        title="Execution Output",
+                        border_style="magenta",
+                    )
+                )
+
+            response_parts.append(
+                types.Part.from_function_response(
+                    name=function_name,
+                    response=tool_output,
+                )
+            )
+
+        contents.append(
+            types.Content(
+                role="user",
+                parts=response_parts,
+            )
+        )
+
+    trace_tuple = tuple(tool_trace)
+    fallback_category = _category_from_trace(trace_tuple)
+    logger.warning(
+        "Safety cap reached at %d rounds for ticket %s without a terminal reply",
+        max_iterations,
+        ticket.ticket_id,
+    )
+
+    cap_message = (
+        f"Bounded execution loop reached safety cap of {max_iterations} rounds "
+        f"for ticket {ticket.ticket_id}"
+    )
+    if show_panels:
+        console.print(
+            Panel(
+                cap_message,
+                title="Execution Limit Exceeded",
+                border_style="red",
+            )
+        )
+
+    return TriageResult(
+        ticket_id=ticket.ticket_id,
+        suggested_category=fallback_category,
+        tools_called=tuple(tools_called),
+        tool_trace=trace_tuple,
+        draft_reply=(
+            "This ticket exceeded the automated tool call safety cap and has been "
+            "routed to a human specialist for manual review."
+        ),
+        escalated=True,
+        escalation_reason=escalation_reason or "Exceeded maximum tool call round limit",
+        rounds_used=iteration_counter,
+        hit_safety_cap=True,
+        model_name=model_name,
+    )
