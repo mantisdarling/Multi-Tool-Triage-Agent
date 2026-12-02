@@ -31,10 +31,10 @@ def test_config_key_validation_guards(monkeypatch):
 def test_config_model_name_fallback(monkeypatch):
     """Verify model selector trims configured names and falls back cleanly."""
     monkeypatch.delenv("GEMINI_MODEL", raising=False)
-    assert get_model_name() == "gemini-2.5-flash"
+    assert get_model_name() == "gemini-3.5-flash-lite"
 
     monkeypatch.setenv("GEMINI_MODEL", "   ")
-    assert get_model_name() == "gemini-2.5-flash"
+    assert get_model_name() == "gemini-3.5-flash-lite"
 
     monkeypatch.setenv("GEMINI_MODEL", "  gemini-3.5-flash  ")
     assert get_model_name() == "gemini-3.5-flash"

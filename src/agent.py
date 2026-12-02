@@ -3,10 +3,12 @@
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Dict, List, Optional, Tuple
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from rich.console import Console
 from rich.panel import Panel
@@ -100,6 +102,44 @@ def _dispatch_tool(function_name: str, function_arguments: Dict[str, Any]):
         }
 
 
+def _extract_retry_delay_seconds(error: Exception, default_seconds: float = 60.0):
+    """Parse API retry delay hints from rate limit errors or return a safe backoff."""
+    match = re.search(r"retry in (\d+(?:\.\d+)?)s", str(error), flags=re.IGNORECASE)
+    if match:
+        return max(float(match.group(1)) + 2.0, 5.0)
+    return default_seconds
+
+
+def _generate_with_backoff(
+    client: genai.Client,
+    model_name: str,
+    contents: List[types.Content],
+    generation_config: types.GenerateContentConfig,
+    max_retries: int = 3,
+):
+    """Call generate_content with bounded backoff retries on transient rate limits."""
+    for attempt in range(max_retries + 1):
+        try:
+            return client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=generation_config,
+            )
+        except genai_errors.APIError as api_error:
+            error_text = str(api_error)
+            is_rate_limit = getattr(api_error, "code", None) == 429 or "429" in error_text
+            if not is_rate_limit or attempt >= max_retries:
+                raise
+            wait_seconds = _extract_retry_delay_seconds(api_error)
+            logger.warning(
+                "Rate limit encountered on %s, waiting %.1f seconds before retry %d",
+                model_name,
+                wait_seconds,
+                attempt + 1,
+            )
+            time.sleep(wait_seconds)
+
+
 def run_triage_agent(
     ticket: SupportTicket,
     client: Optional[genai.Client] = None,
@@ -149,10 +189,11 @@ def run_triage_agent(
     while iteration_counter < max_iterations:
         iteration_counter += 1
 
-        response = client.models.generate_content(
-            model=model_name,
+        response = _generate_with_backoff(
+            client=client,
+            model_name=model_name,
             contents=contents,
-            config=generation_config,
+            generation_config=generation_config,
         )
 
         candidate_content = response.candidates[0].content

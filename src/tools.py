@@ -317,7 +317,7 @@ CUSTOMER_TOOL_DECLARATION = types.FunctionDeclaration(
 
 ORDER_TOOL_DECLARATION = types.FunctionDeclaration(
     name="lookup_order_status",
-    description="Retrieve shipping status, carrier, tracking number, and delivery estimate for an order ID",
+    description="Retrieve shipping status, carrier, tracking number, and delivery estimate for an order ID when the ticket asks about a shipment, delivery, or refund",
     parameters=types.Schema(
         type=types.Type.OBJECT,
         properties={
@@ -362,7 +362,7 @@ REFUND_TOOL_DECLARATION = types.FunctionDeclaration(
 
 ESCALATE_TOOL_DECLARATION = types.FunctionDeclaration(
     name="escalate_to_human",
-    description="Escalate a ticket to a human specialist when confidence is low, instructions conflict, or risk requires manual review",
+    description="Escalate a ticket to a human specialist when confidence is low, an order is missing, a software crash or HTTP 500 or 504 bug needs engineering investigation, or billing risk requires manual review",
     parameters=types.Schema(
         type=types.Type.OBJECT,
         properties={

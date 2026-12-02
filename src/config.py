@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PLACEHOLDER_KEY = "your_api_key_here"
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 
 def get_gemini_api_key():
