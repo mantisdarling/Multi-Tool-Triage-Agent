@@ -55,6 +55,10 @@ triageAgent/
   requirements.txt
   README.md
   tickets.json
+  assets/
+    multi_tool_triage.png
+    batch_summary_and_safety_cap.png
+    offline_pytest_suite.png
   src/
     __init__.py
     config.py
@@ -70,6 +74,23 @@ triageAgent/
     test_tools.py
     test_agent.py
 ```
+
+## Terminal Execution Outputs
+
+### Multi Round Tool Chaining (`TKT_102`)
+When an incoming ticket omits the order identifier, the triage agent chains `classify_ticket_category`, `lookup_customer`, and `lookup_order_status` across rounds before synthesizing the final customer reply:
+
+![Multi tool triage execution output](assets/multi_tool_triage.png)
+
+### Batch Summary, Escalation Tracking, and Safety Cap
+Running across all 14 sample tickets summarizes category splits, multi tool usage, human escalation rate (`50.0%`), and bounded loop enforcement (`TKT_CAP_VERIFY` hitting `max_iterations=1` with a logged warning):
+
+![Batch summary and safety cap verification output](assets/batch_summary_and_safety_cap.png)
+
+### Offline Verification Suite (`pytest`)
+All 21 unit tests execute deterministically without an API key or network connectivity:
+
+![Offline pytest suite output](assets/offline_pytest_suite.png)
 
 ## Live Evaluation and Instruction Tuning Findings
 
