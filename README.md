@@ -6,7 +6,7 @@ Repository: https://github.com/mantisdarling/Multi-Tool-Triage-Agent
 
 ## Architecture Overview
 
-Customer support triage requires controlled iteration boundaries, strict schema checks on model emitted arguments, and verifiable grounding against backend records. This implementation keeps automatic client side tool execution disabled and executes a bounded ReAct loop where every tool call, argument payload, execution result, escalation decision, and final reply is logged and inspectable.
+Reliable support triage depends on clear iteration limits, validated tool inputs, and replies grounded in real account and order records. Automatic client side tool execution stays disabled so the bounded loop can inspect every tool call, argument payload, result, escalation decision, and final reply step by step.
 
 ```
 [ Support Ticket (tickets.json) ]
@@ -115,4 +115,4 @@ Run the full offline `pytest` suite without network access or an API key:
 pytest -v
 ```
 
-All `18` unit tests verify credential guards, immutable data structures, ticket schema normalization, all five tools, mock multi round tool chaining, escalation tracking, and safety cap warning logs.
+All `21` unit tests verify credential guards, immutable data structures, ticket schema normalization, all five tools, mock multi round tool chaining, escalation tracking, rate limit backoff recovery, and safety cap warning logs.

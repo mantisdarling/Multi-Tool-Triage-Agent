@@ -77,7 +77,11 @@ def parse_triage_response(response_text: str, tool_trace: Tuple[ToolTraceEntry, 
         cleaned_text,
     )
     if reply_match:
-        draft_reply = reply_match.group(1).strip()
+        draft_reply = re.sub(
+            r"(?im)^Category\s*:\s*(billing|shipping|bug|other)\s*$",
+            "",
+            reply_match.group(1),
+        ).strip()
     else:
         draft_reply = cleaned_text
 
@@ -196,7 +200,40 @@ def run_triage_agent(
             generation_config=generation_config,
         )
 
-        candidate_content = response.candidates[0].content
+        candidates = getattr(response, "candidates", None) or []
+        if not candidates or candidates[0].content is None:
+            trace_tuple = tuple(tool_trace)
+            fallback_category = _category_from_trace(trace_tuple)
+            logger.warning(
+                "Model returned no candidate content on round %d for ticket %s",
+                iteration_counter,
+                ticket.ticket_id,
+            )
+            if show_panels:
+                console.print(
+                    Panel(
+                        f"Empty model response on round {iteration_counter} for {ticket.ticket_id}",
+                        title="Empty Model Candidate",
+                        border_style="red",
+                    )
+                )
+            return TriageResult(
+                ticket_id=ticket.ticket_id,
+                suggested_category=fallback_category,
+                tools_called=tuple(tools_called),
+                tool_trace=trace_tuple,
+                draft_reply=(
+                    "We could not complete automated triage for this ticket and have "
+                    "routed it to a human specialist for review."
+                ),
+                escalated=True,
+                escalation_reason=escalation_reason or "Empty model candidate response",
+                rounds_used=iteration_counter,
+                hit_safety_cap=False,
+                model_name=model_name,
+            )
+
+        candidate_content = candidates[0].content
         contents.append(candidate_content)
 
         function_calls = response.function_calls
@@ -240,7 +277,7 @@ def run_triage_agent(
         response_parts: List[types.Part] = []
 
         for call in function_calls:
-            function_name = call.name
+            function_name = call.name or ""
             function_arguments = dict(call.args) if call.args else {}
             call_payload = {
                 "round": iteration_counter,
@@ -248,7 +285,8 @@ def run_triage_agent(
                 "arguments": function_arguments,
             }
 
-            logger.info(
+            log_fn = logger.debug if show_panels else logger.info
+            log_fn(
                 "Ticket %s round %d tool call: %s",
                 ticket.ticket_id,
                 iteration_counter,
@@ -279,7 +317,7 @@ def run_triage_agent(
                 escalated = True
                 escalation_reason = str(tool_output.get("reason", ""))
 
-            logger.info(
+            log_fn(
                 "Ticket %s tool result (%s): %s",
                 ticket.ticket_id,
                 function_name,

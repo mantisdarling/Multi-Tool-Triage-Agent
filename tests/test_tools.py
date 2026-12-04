@@ -31,6 +31,10 @@ def test_lookup_customer_missing_and_invalid():
     assert invalid["status"] == "error"
     assert "Input validation failure" in invalid["message"]
 
+    missing_domain_dot = lookup_customer("john.doe@localhost")
+    assert missing_domain_dot["status"] == "error"
+    assert "Input validation failure" in missing_domain_dot["message"]
+
 
 def test_lookup_order_status_success_missing_and_invalid():
     """Verify order lookup normalizes IDs and handles missing or invalid identifiers."""

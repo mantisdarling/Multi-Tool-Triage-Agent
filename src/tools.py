@@ -64,7 +64,8 @@ class CustomerLookupInput(BaseModel):
     def sanitize_email(cls, value: str):
         """Strip whitespace, normalize casing, and check structural email format."""
         sanitized = value.strip().lower()
-        if "@" not in sanitized or "." not in sanitized:
+        local, sep, domain = sanitized.partition("@")
+        if not sep or not local or "." not in domain:
             raise ValueError("Malformed email address format")
         return sanitized
 

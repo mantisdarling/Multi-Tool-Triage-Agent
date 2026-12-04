@@ -3,6 +3,7 @@
 import logging
 from types import SimpleNamespace
 import pytest
+from google.genai import errors as genai_errors
 from google.genai import types
 from src.agent import TriageResult, parse_triage_response, run_triage_agent
 from src.main import compute_batch_summary
@@ -175,3 +176,73 @@ def test_parse_triage_response_and_batch_summary():
     assert summary.escalation_count == 1
     assert summary.category_counts["shipping"] == 1
     assert summary.category_counts["billing"] == 1
+
+
+def test_parse_triage_response_handles_reversed_order():
+    """Verify parser strips standalone Category lines when Draft Reply appears first."""
+    category, reply = parse_triage_response(
+        "Draft Reply: Your order is on the way.\nCategory: shipping",
+        (),
+    )
+    assert category == "shipping"
+    assert reply == "Your order is on the way."
+
+
+def test_agent_empty_candidates_guard(caplog):
+    """Verify empty candidate list triggers safe escalation without crashing."""
+    ticket = SupportTicket(
+        ticket_id="TKT_EMPTY",
+        subject="Empty candidate check",
+        body="Testing empty response candidate handling.",
+        customer_email="maya.kapoor@example.com",
+        order_id="ORD_5001",
+    )
+    empty_response = SimpleNamespace(candidates=[], function_calls=None, text=None)
+    fake_client = FakeGenaiClient([empty_response])
+
+    with caplog.at_level(logging.WARNING):
+        result = run_triage_agent(ticket, client=fake_client, show_panels=False)
+
+    assert result.escalated is True
+    assert result.hit_safety_cap is False
+    assert any("no candidate content" in record.message for record in caplog.records)
+
+
+def test_agent_rate_limit_backoff_retry(monkeypatch, caplog):
+    """Verify transient 429 rate limit errors trigger backoff sleep and recover cleanly."""
+    sleep_calls = []
+    monkeypatch.setattr("src.agent.time.sleep", lambda seconds: sleep_calls.append(seconds))
+
+    ticket = SupportTicket(
+        ticket_id="TKT_429",
+        subject="Shipping check under rate limit",
+        body="Please check order ORD_5001 status.",
+        customer_email="maya.kapoor@example.com",
+        order_id="ORD_5001",
+    )
+
+    class FlakyModelsEndpoint:
+        """Raise 429 on first call, then return a valid terminal response."""
+
+        def __init__(self):
+            self.attempts = 0
+
+        def generate_content(self, model, contents, config):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise genai_errors.APIError(
+                    429,
+                    {"error": {"code": 429, "message": "Rate limit exceeded. Please retry in 10s."}},
+                )
+            return _text_response("Category: shipping\nDraft Reply: Order ORD_5001 is in transit.")
+
+    fake_client = SimpleNamespace(models=FlakyModelsEndpoint())
+
+    with caplog.at_level(logging.WARNING):
+        result = run_triage_agent(ticket, client=fake_client, show_panels=False)
+
+    assert result.suggested_category == "shipping"
+    assert "ORD_5001" in result.draft_reply
+    assert len(sleep_calls) == 1
+    assert sleep_calls[0] == 12.0
+    assert any("Rate limit encountered" in record.message for record in caplog.records)

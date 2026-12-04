@@ -3,7 +3,7 @@
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_TICKETS_PATH = Path(__file__).resolve().parent.parent / "tickets.json"
@@ -32,7 +32,8 @@ class SupportTicketSchema(BaseModel):
     def normalize_email(cls, value: str):
         """Normalize customer email casing and validate structural format."""
         cleaned = value.strip().lower()
-        if "@" not in cleaned or "." not in cleaned:
+        local, sep, domain = cleaned.partition("@")
+        if not sep or not local or "." not in domain:
             raise ValueError("Malformed customer email address")
         return cleaned
 
